@@ -97,14 +97,30 @@ namespace GNHSABodyPartFix
         private int tickCounter;
         private static bool loggedOnce;
 
-        public SAFixGameComponent() { }
+        public SAFixGameComponent(Game game) : base() { }
+        // ⚠ 必须接受 Game 参数：Verse.Game.FillComponents() 用
+        //   Activator.CreateInstance(type, this) 创建组件。
+        //   第 9 轮误改成无参 → 实机报 MissingMethodException，组件根本没被创建。
+        //   注意 base() 是**无参**形式：1.7 的 Verse.GameComponent 基类没有 (Game) 构造。
+
+        /// <summary>诊断用：确认 GameComponentTick 到底有没有被调用。</summary>
+        private static bool tickEntered;
 
         public override void GameComponentTick()
         {
             try
             {
+                // ⚠ 无条件日志（只打一次）：区分「tick 没被调用」与「tick 跑了但没修正」
+                //   2026-12-14 01:00：上一版因为一条日志都没有，无法判断卡在哪一环。
+                if (!tickEntered)
+                {
+                    tickEntered = true;
+                    Log.Message("[SAFix] GameComponentTick 已被调用（第 " + tickCounter + " 次进入）");
+                }
+
                 if (++tickCounter % 60 != 0) return;
                 int fixedParts = FixAllMaps();
+
                 if (!loggedOnce && fixedParts > 0)
                 {
                     loggedOnce = true;
@@ -133,6 +149,90 @@ namespace GNHSABodyPartFix
             public bool isBreast;
         }
 
+        // ── Skeleton 骨骼名标准表（来自 _HumanSkeletonDef.xml 的 <Bones> 顺序，5 个体型一致）──
+        //    2026-12-14：AI 翻译会把 Bone.name 也翻掉，导致 Skeleton.FindBone 全部失效。
+        private static readonly string[] BONE_ORDER = {
+            "Vagina", "Breasts", "Breasts2", "Anus", "Penis", "Balls", "Belly", "PubicHair"
+        };
+        // south.InitialPosition 的 z 分量，**5 个体型各一组**（顺序：Vagina,Breasts,Breasts2,Anus,Penis,Balls,Belly,PubicHair）
+        // 2026-12-14 修正：原先只有 Female 一组，导致 Hulk 等体型被判「坐标不匹配」而跳过（实测跳过 7 次）。
+        private static readonly float[][] BONE_SOUTH_Z_ALL = new float[][] {
+            new float[] { -0.340f, 0f, -0.075f, -0.290f, -0.320f, -0.320f, 0f, -0.301f }, // Female
+            new float[] { -0.312f, 0f, -0.075f, -0.260f, -0.300f, -0.300f, 0f, -0.281f }, // Thin
+            new float[] { -0.320f, 0f, -0.075f, -0.268f, -0.301f, -0.301f, 0f, -0.275f }, // Male
+            new float[] { -0.438f, 0f, -0.116f, -0.383f, -0.428f, -0.428f, 0f, -0.395f }, // Hulk
+            new float[] { -0.354f, 0f, -0.075f, -0.297f, -0.344f, -0.344f, 0f, -0.307f }, // Fat
+        };
+        private static int boneRenameCount;
+
+        /// <summary>
+        /// 把 Skeleton 里被翻译改写的骨骼名恢复成英文。
+        /// 按 XML 固定顺序索引对应；用 south 坐标的 z 分量交叉校验。
+        /// </summary>
+        private static void FixSkeletonNames(object comp, Pawn pawn)
+        {
+            try
+            {
+                object skel = GetProperty(comp, "Skeleton");
+                if (skel == null) return;
+                IList list = GetField(skel, "Bones") as IList;
+                if (list == null || list.Count == 0) return;
+
+                for (int i = 0; i < list.Count && i < BONE_ORDER.Length; i++)
+                {
+                    object bone = list[i];
+                    if (bone == null) continue;
+                    string cur = GetField(bone, "name") as string;
+                    string want = BONE_ORDER[i];
+                    if (cur == want) continue;
+
+                    bool zOk = true;
+                    try
+                    {
+                        object south = GetField(bone, "south");
+                        object ip = south == null ? null : GetField(south, "InitialPosition");
+                        object zf = ip == null ? null : GetField(ip, "z");
+                        if (zf is float)
+                        {
+                            float z = (float)zf;
+                            zOk = false;
+                            // 与 5 个体型中任意一个接近即视为匹配
+                            for (int bi = 0; bi < BONE_SOUTH_Z_ALL.Length; bi++)
+                            {
+                                if (Math.Abs(z - BONE_SOUTH_Z_ALL[bi][i]) < 0.02f) { zOk = true; break; }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (!zOk)
+                    {
+                        if (boneRenameCount < 20)
+                        {
+                            boneRenameCount++;
+                            Log.Warning("[SAFix] 骨骼[" + i + "] 名字=" + cur + " 但坐标不匹配，跳过（防改错）");
+                        }
+                        continue;
+                    }
+
+                    SetField(bone, "name", want);
+                    if (boneRenameCount < 20)
+                    {
+                        boneRenameCount++;
+                        Log.Message("[SAFix] 骨骼[" + i + "] 名字 " + cur + " -> " + want + " 已修正");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                if (boneRenameCount < 3)
+                {
+                    boneRenameCount++;
+                    Log.Warning("[SAFix] FixSkeletonNames 异常：" + e.Message);
+                }
+            }
+        }
+
         private static readonly Spec[] SPECS = new Spec[]
         {
             new Spec { part="Breasts",   bone="Breasts",   hediff="Breasts",    partOf="Breasts",   path=null,          isBreast=true  },
@@ -146,6 +246,93 @@ namespace GNHSABodyPartFix
             new Spec { part="Balls",     bone="Balls",     hediff="Penis",      partOf="Balls",     path="Penis/Balls", isBreast=false },
             new Spec { part="PubicHair", bone="PubicHair", hediff="Default",    partOf="PubicHair", path=null,          isBreast=false },
         };
+
+        private static int diagPawns;
+        private static int diagWithComp;
+        private static int diagWithAddons;
+
+        /// <summary>诊断用：只打一次，报告扫描链每一环的数字。</summary>
+        private static bool diagDone;
+
+        /// <summary>供 GameComponent 与 MapComponent 共用的校正入口。</summary>
+        internal static int RunFixPass()
+        {
+            diagPawns = 0;
+            diagWithComp = 0;
+            diagWithAddons = 0;
+            int fixedParts = FixAllMaps();
+
+            if (!diagDone)
+            {
+                diagDone = true;
+                Log.Message("[SAFix] 扫描链诊断 —— Human pawn " + diagPawns
+                            + " ／ 有 ApparelRecorderComp " + diagWithComp
+                            + " ／ BodyAddons 非空 " + diagWithAddons
+                            + " ／ 本次修正 " + fixedParts + " 处");
+
+                // 逐部位详情：只挑第一个有 addons 的 pawn 打一次
+                try { DumpFirstPawnDetail(); }
+                catch (Exception e) { Log.Warning("[SAFix] 详情转储失败：" + e.Message); }
+            }
+            return fixedParts;
+        }
+
+        /// <summary>打印第一个 Human pawn 的逐部位：当前值 vs 期望值。</summary>
+        private static void DumpFirstPawnDetail()
+        {
+            foreach (Map m in Find.Maps)
+            {
+                if (m == null) continue;
+                IReadOnlyList<Pawn> ps = m.mapPawns.AllPawnsSpawned;
+                if (ps == null) continue;
+                for (int i = 0; i < ps.Count; i++)
+                {
+                    Pawn p = ps[i];
+                    if (p == null || p.def == null || p.def.defName != "Human") continue;
+                    object comp = null;
+                    if (p.AllComps != null)
+                    {
+                        for (int k = 0; k < p.AllComps.Count; k++)
+                        {
+                            ThingComp c = p.AllComps[k];
+                            if (c != null && c.GetType().Name == "ApparelRecorderComp") { comp = c; break; }
+                        }
+                    }
+                    if (comp == null) continue;
+                    IList addons = GetProperty(comp, "BodyAddons") as IList;
+                    if (addons == null || addons.Count == 0) continue;
+
+                    Log.Message("[SAFix] 详情 pawn=" + p.LabelShort + " ／ BodyAddons=" + addons.Count);
+                    int lim = Math.Min(addons.Count, SPECS.Length);
+                    for (int idx = 0; idx < lim; idx++)
+                    {
+                        object part = addons[idx];
+                        if (part == null) continue;
+                        string curName = (GetField(part, "bodyPartName") as string) ?? "(null)";
+                        object curOf = GetField(part, "bodyPartOf");
+                        string curOfS = curOf == null ? "(null)" : curOf.ToString();
+                        object bone = GetField(part, "bone");
+                        Spec s = SPECS[idx];
+                        bool nameOk = curName == s.part;
+                        bool ofOk = curOfS == s.partOf;
+                        bool boneOk = bone != null;
+                        string curHediff = (GetField(part, "defaultHediffName") as string) ?? "(null)";
+                        string curPath = (GetField(part, "customPath") as string) ?? "(null)";
+                        object curBreast = GetField(part, "isBreast");
+                        string curBreastS = curBreast == null ? "(null)" : curBreast.ToString();
+                        Log.Message("[SAFix]   [" + idx + "] name=" + curName
+                                    + (nameOk ? " OK" : " 期望=" + s.part)
+                                    + " ／ partOf=" + curOfS + (ofOk ? " OK" : " 期望=" + s.partOf)
+                                    + " ／ bone=" + (boneOk ? "已绑" : "NULL")
+                                    + " ／ hediff=" + curHediff
+                                    + " ／ path=" + curPath
+                                    + " ／ isBreast=" + curBreastS);
+                    }
+                    return;   // 只打第一个
+                }
+            }
+            Log.Message("[SAFix] 详情：没有找到任何一个「有 BodyAddons 的 Human pawn」");
+        }
 
         private static int FixAllMaps()
         {
@@ -176,17 +363,27 @@ namespace GNHSABodyPartFix
                 for (int i = 0; i < pawn.AllComps.Count; i++)
                 {
                     ThingComp c = pawn.AllComps[i];
-                    if (c != null && c.GetType().FullName == "SizedApparel.ApparelRecorderComp")
+                    // ⚠ 2026-12-13 修正：原来用 FullName == "SizedApparel.ApparelRecorderComp" 精确匹配，
+                    //   但 SA 的 dll 里查不到这个完整串 → 命名空间不是我猜的那个 →
+                    //   每个 pawn 都被跳过，补丁静默无效。改用 Name 宽松匹配。
+                    if (c != null && c.GetType().Name == "ApparelRecorderComp")
                     {
                         comp = c;
                         break;
                     }
                 }
             }
+            diagPawns++;
             if (comp == null) return 0;
+            diagWithComp++;
+
+            // 关键：先把 Skeleton 里被翻译的骨骼名恢复成英文，
+            //   否则后面 SetBone(FindBone(...)) 永远拿到 null
+            FixSkeletonNames(comp, pawn);
 
             IList addons = GetProperty(comp, "BodyAddons") as IList;
             if (addons == null || addons.Count == 0) return 0;
+            diagWithAddons++;
 
             int fixedCount = 0;
             int limit = Math.Min(addons.Count, SPECS.Length);
@@ -214,24 +411,51 @@ namespace GNHSABodyPartFix
             object bone = GetField(part, "bone");
             if (bone == null)
             {
+                string why = "";
                 object skel = GetProperty(comp, "Skeleton");
-                if (skel != null)
+                if (skel == null) { why = "Skeleton=null"; }
+                else
                 {
                     MethodInfo findBone = FindMethod(skel.GetType(), "FindBone", 1);
-                    object nb = findBone == null ? null : findBone.Invoke(skel, new object[] { s.bone });
-                    if (nb != null)
+                    if (findBone == null) { why = "FindBone 方法没找到"; }
+                    else
                     {
-                        MethodInfo setBone = FindMethod(part.GetType(), "SetBone", 1);
-                        if (setBone != null)
+                        object nb = null;
+                        try { nb = findBone.Invoke(skel, new object[] { s.bone }); }
+                        catch (Exception ex) { why = "FindBone 抛异常:" + ex.GetType().Name; }
+                        if (why.Length == 0)
                         {
-                            setBone.Invoke(part, new object[] { nb });
-                            changed = true;
+                            if (nb == null) { why = "FindBone(\"" + s.bone + "\") 返回 null"; }
+                            else
+                            {
+                                MethodInfo setBone = FindMethod(part.GetType(), "SetBone", 1);
+                                if (setBone == null) { why = "SetBone 方法没找到"; }
+                                else
+                                {
+                                    try { setBone.Invoke(part, new object[] { nb }); }
+                                    catch (Exception ex) { why = "SetBone 抛异常:" + ex.GetType().Name; }
+                                    if (why.Length == 0)
+                                    {
+                                        object after = GetField(part, "bone");
+                                        why = after == null ? "SetBone 调用后 bone 仍 null" : "已绑";
+                                        if (after != null) changed = true;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                if (boneDiagCount < 3)
+                {
+                    boneDiagCount++;
+                    Log.Message("[SAFix] BoneFix [" + idx + "]" + s.part + " → " + why);
+                }
             }
             return changed;
+
         }
+
+        private static int boneDiagCount;
 
         // ── 反射小工具 ────────────────────────────────────────────
 
@@ -343,6 +567,49 @@ namespace GNHSABodyPartFix
                 return SetField(inst, "bodyPartOf", v);
             }
             catch { return false; }
+        }
+    }
+
+
+    /// <summary>
+    /// 双保险：地图级组件。
+    ///
+    /// 为什么加它：GameComponent 那条路实机证明「创建成功但 tick 没产出日志」，
+    /// 而 `MapComponentUpdate` 在地图内每帧都被 `Map.MapUpdate()` 调用，
+    /// 由 `Map.FillComponents()` 用 `Activator.CreateInstance(type, this)` 自动创建
+    /// （同样需要 (Map) 构造）。
+    ///
+    /// 两个组件共享同一套校正逻辑（Static 方法），任一个跑起来就生效。
+    /// 校正本身是「逐字段比对，只有不同才写」，所以重复调用没有副作用。
+    /// </summary>
+    public class SAFixMapComponent : MapComponent
+    {
+        private int tickCounter;
+        private static bool logged;
+
+        public SAFixMapComponent(Map map) : base(map) { }
+
+        public override void MapComponentUpdate()
+        {
+            try
+            {
+                if (!logged)
+                {
+                    logged = true;
+                    Log.Message("[SAFix] MapComponentUpdate 已被调用（地图组件生效）");
+                }
+                // 每 60 帧校正一次（60fps 下约 1 秒一次），开销可忽略
+                if (++tickCounter % 60 != 0) return;
+                SAFixGameComponent.RunFixPass();
+            }
+            catch (Exception e)
+            {
+                if (!logged)
+                {
+                    logged = true;
+                    Log.Warning("[SAFix] MapComponentUpdate 异常：" + e.Message);
+                }
+            }
         }
     }
 }
