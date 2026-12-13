@@ -1,0 +1,28 @@
+# ---- .NET 构建产物 ----
+bin/
+obj/
+*.deps.json
+*.pdb
+*.cache
+*.AssemblyInfo.cs
+
+# ---- 编辑备份（本工作区的 write/edit 工具会产出这类文件）----
+*.bak
+*.bak-*
+*.tmpbak
+*.orig
+
+# ---- 凭据与密钥（AGENTS.md 硬规定：绝不许入库）----
+keystore.local
+*.jks
+*.p12
+*.pfx
+*.pem
+id_rsa
+.env
+.credentials.yaml
+
+# ---- 系统 ----
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,10 @@
+# 本机 core.autocrlf=true。不加这两行，git 会在提交/检出时偷改换行，
+# 于是「仓库里的字节」与「部署进 Mods\ 的字节」不再是同一份，SHA256 校验全部失去意义。
+* -text
+
+# 二进制文件不做任何换行处理
+*.dll binary
+*.png binary
+*.wav binary
+*.ogg binary
+*.psd binary

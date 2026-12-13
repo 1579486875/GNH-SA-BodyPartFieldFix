@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      目标框架：net48 —— 与本仓库其它所有模组保持一致。
+
+      理由（2026-12-13 第 8 轮审查确认）：
+      · RimWorld 1.6 跑在 Mono（.NET Framework 兼容层）上，只能加载 net4x 程序集
+      · RimWorld 1.7（Waylith / CoreCLR）能加载 net4x 与 net10 两种
+      · 所以 net48 是唯一「一份 dll 两个版本通用」的目标框架
+      · 本机实测：其余 12 个我们维护的 csproj 全是 net48 / net472
+
+      第一版误用了 net10.0（因为照着 SizedApparel 的 dll 抄），
+      结果 1.6 下根本加载不了 —— 第 6 轮审查抓出来的。
+    -->
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>GNHSABodyPartFix</AssemblyName>
+    <RootNamespace>GNHSABodyPartFix</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <!-- 关掉「引用版本不匹配」的硬约束：Assembly-CSharp 是 net10.0 编的，
+         我们只借它的 Verse 类型，不参与运行时绑定 -->
+    <SpecificVersion>false</SpecificVersion>
+    <NoWarn>CS1701;CS1702;MSB3277</NoWarn>
+    <RIMWORLD>D:\steam\steamapps\common\RimWorld</RIMWORLD>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- net48 的参考程序集：本机没有 v4.7.2 targeting pack，走 NuGet 包补齐 -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- 只引用游戏主程序集（含 Verse / HarmonyLib）；
+       不引用 SizedApparelforRJW.dll —— 全部走反射，避免 SA 更新后编译期绑定失效 -->
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(RIMWORLD)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
+  </ItemGroup>
+
+</Project>

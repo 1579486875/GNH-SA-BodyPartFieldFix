@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+	<name>GNH-SA 身体部位字段修复</name>
+	<author>大赢经直插白皮赢道</author>
+	<packageId>gnh.cn.cys.sabodypartfix</packageId>
+	<supportedVersions>
+		<li>1.7</li>
+		<li>1.6</li>
+	</supportedVersions>
+	<modVersion>1.1.0</modVersion>
+	<description>修复「AI 智能漢化網絡（auto.aitranslation.core）」把 Sized Apparel 的非字符串字段注入成中文后，导致的智人私处不绘制、睾丸错位到躯干中心的问题。
+
+【症状】
+智人男女的阴部 / 阴茎完全不绘制，睾丸绘制在躯干中心；乳房、乳头、肚脐正常。外星人种族完全不受影响，日志里没有任何相关报错。
+
+【根因】
+AI 翻译在运行时做「XML 增量注入」，把译文写回 Def 字段。完整集启动日志里留了 2,734 条注入记录，其中 508 次命中 SizedApparel.SizedApparelBodyPartOf（这是枚举，不是字符串）。枚举解析失败回落 None 之后，SA 的 LinkAddonsToBones 在 bone 为 null 时直接 continue，骨骼永远绑不上，偏移归零 —— 于是阴部与阴茎被画到躯干中心并被身体盖住。
+乳房之所以看着正常，是因为它的 InitialPosition 本来就是 (0,0,0)，乘任何数都是 0。
+
+【修法】
+在 SA 计算部位偏移之前，按 BodyAddons 的固定索引（10 个部位）把 bodyPartName / defaultHediffName / customPath / bodyPartOf / isBreast 恢复成 _HumanBody.xml 里的原值，并在 bone 为 null 时补回骨骼绑定。用索引而不是名字，因为名字本身可能已被翻译，不能作为判据。
+
+【兼容】
+· 1.6 与 1.7 通用（net48 编译，一份 dll 两个版本都能加载）
+· 只对智人（defName == "Human"）生效，外星人种族零影响
+· 不需要关闭 AI 翻译的「翻译 Def 字段」功能，开发者控制台仍可保持中文
+
+【自动让路】
+找不到 Sized Apparel、字段改名、或者非智人，都会直接跳过；AI 翻译关掉时字段本来就对，逐字段比较会发现无需修改，零写入。</description>
+	<modDependencies>
+		<li>
+			<packageId>OTYOTY.SizedApparel</packageId>
+			<displayName>Sized Apparel for RJW</displayName>
+		</li>
+	</modDependencies>
+	<loadAfter>
+		<li>OTYOTY.SizedApparel</li>
+		<li>rim.job.world</li>
+		<li>auto.aitranslation.core</li>
+	</loadAfter>
+</ModMetaData>
